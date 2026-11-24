@@ -1,0 +1,34 @@
+code: 20000 rows drawn from 396 pieces of 2048 tokens, 396 distinct
+  loaded text (pglz)   cd_text: total 68.5 MB (heap 9.3, TOAST 58.7, pkey 0.5), value avg 2932 B, p50 3165 B
+  loaded text (lz4)    cd_lz4: total 83.4 MB (heap 6.5, TOAST 76.4, pkey 0.5), value avg 3548 B, p50 3823 B
+  loaded tokens raw24  cd_raw: total 167.3 MB (heap 1.0, TOAST 165.7, pkey 0.5), value avg 6150 B, p50 6150 B
+  loaded tokens freq   cd_freq: total 50.9 MB (heap 11.5, TOAST 38.9, pkey 0.5), value avg 2239 B, p50 2374 B
+  freq values written as freq_lz4: 20000 of 20000 (100.0%)
+  example row 0: 2048 tokens, 7992 B UTF-8: "('http://%s/index.php' %\n                                       self.admin_interface_url)\n    page_n"
+  example row 10000: 2048 tokens, 6538 B UTF-8: 'RightField["BrokerID"] = "string"\n#用户代码\nCThostFtdcUserRightField["UserID"] = "string"\n#客户权限类型\nCThost'
+SELECT DISTINCT body (hash)              text (pglz)   727.4 ms | text (lz4)   358.7 ms | tokens raw24   320.3 ms | tokens freq   217.3 ms
+GROUP BY body (hash aggregate)           text (pglz)   729.6 ms | text (lz4)   359.9 ms | tokens raw24   322.2 ms | tokens freq   220.8 ms
+self join a.body = b.body (hash join)    text (pglz) 16063.4 ms | text (lz4)  9409.2 ms | tokens raw24  7063.4 ms | tokens freq  4019.2 ms
+WHERE body = <one value> (scan)          text (pglz)     3.7 ms | text (lz4)     2.6 ms | tokens raw24   116.2 ms | tokens freq    75.4 ms
+WHERE body LIKE '%python%' (scan)             text (pglz)   480.7 ms | text (lz4)   308.0 ms | tokens raw24   707.2 ms | tokens freq   923.6 ms
+sum(length(body as text)) (decode every row)  text (pglz)   530.3 ms | text (lz4)   358.3 ms | tokens raw24   756.0 ms | tokens freq   972.2 ms
+WHERE body::bytea = <one value> (scan, bytes only) tokens raw24   111.5 ms | tokens freq     1.9 ms
+Traceback (most recent call last):
+  File "/home/ubuntu/pgtoken-cl/pgtoken/benchmarks/bench_equality.py", line 380, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/home/ubuntu/pgtoken-cl/pgtoken/benchmarks/bench_equality.py", line 371, in main
+    res.update(extra_queries(conn, tables, args, extra["rows"]))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ubuntu/pgtoken-cl/pgtoken/benchmarks/bench_equality.py", line 310, in extra_queries
+    ms, out, node = timed(conn, q, args.reps)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ubuntu/pgtoken-cl/pgtoken/benchmarks/bench_equality.py", line 250, in timed
+    out = conn.execute(q).fetchone()[0]
+          ^^^^^^^^^^^^^^^
+  File "/home/ubuntu/pgtoken-cl/.venv/lib/python3.12/site-packages/psycopg/connection.py", line 304, in execute
+    raise ex.with_traceback(None)
+psycopg.OperationalError: consuming input failed: server closed the connection unexpectedly
+	This probably means the server terminated abnormally
+	before or while processing the request.
+ALL_DONE

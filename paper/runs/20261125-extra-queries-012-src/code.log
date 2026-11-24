@@ -1,0 +1,18 @@
+code: 20000 rows drawn from 396 pieces of 2048 tokens, 396 distinct
+  loaded text (pglz)   cd_text: total 68.5 MB (heap 9.3, TOAST 58.7, pkey 0.5), value avg 2932 B, p50 3165 B
+  loaded text (lz4)    cd_lz4: total 83.4 MB (heap 6.5, TOAST 76.4, pkey 0.5), value avg 3548 B, p50 3823 B
+  loaded tokens raw24  cd_raw: total 167.3 MB (heap 1.0, TOAST 165.7, pkey 0.5), value avg 6150 B, p50 6150 B
+  loaded tokens freq   cd_freq: total 50.9 MB (heap 11.5, TOAST 38.9, pkey 0.5), value avg 2239 B, p50 2374 B
+  freq values written as freq_lz4: 20000 of 20000 (100.0%)
+  example row 0: 2048 tokens, 7992 B UTF-8: "('http://%s/index.php' %\n                                       self.admin_interface_url)\n    page_n"
+  example row 10000: 2048 tokens, 6538 B UTF-8: 'RightField["BrokerID"] = "string"\n#用户代码\nCThostFtdcUserRightField["UserID"] = "string"\n#客户权限类型\nCThost'
+SELECT DISTINCT body (hash)              text (pglz)   725.5 ms | text (lz4)   356.5 ms | tokens raw24   319.7 ms | tokens freq   215.7 ms
+GROUP BY body (hash aggregate)           text (pglz)   725.1 ms | text (lz4)   358.5 ms | tokens raw24   317.9 ms | tokens freq   218.7 ms
+self join a.body = b.body (hash join)    text (pglz) 15924.3 ms | text (lz4)  9450.2 ms | tokens raw24  7015.7 ms | tokens freq  4055.5 ms
+WHERE body = <one value> (scan)          text (pglz)     3.7 ms | text (lz4)     2.6 ms | tokens raw24   115.2 ms | tokens freq    75.2 ms
+WHERE body LIKE '%python%' (scan)             text (pglz)   480.6 ms | text (lz4)   308.4 ms | tokens raw24   713.0 ms | tokens freq   926.7 ms
+sum(length(body as text)) (decode every row)  text (pglz)   530.8 ms | text (lz4)   358.7 ms | tokens raw24   767.0 ms | tokens freq   974.1 ms
+WHERE body::bytea = <one value> (scan, bytes only) tokens raw24   111.4 ms | tokens freq     2.0 ms
+1000 lookups of body = <value> (hash index)   text (pglz)   803.9 ms (Index Scan, index 1.1 MB) | text (lz4)   494.4 ms (Index Scan, index 1.1 MB) | tokens raw24   364.9 ms (Index Scan, index 1.1 MB) | tokens freq   218.3 ms (Index Scan, index 1.1 MB)
+wrote paper/runs/20261125-extra-queries-012-src/code.json
+ALL_DONE

@@ -1,0 +1,233 @@
+{
+ "config": {
+  "rows": 20000,
+  "reps": 7,
+  "seed": 11,
+  "source": "wildchat",
+  "piece": 2048,
+  "extra": true,
+  "like": "python",
+  "wildchat_cache": "~/.cache/pgtoken/compress_length/wildchat_40000.json.gz",
+  "max_rows": 0,
+  "out": "paper/runs/20261125-extra-queries-012-src2/wildchat.json"
+ },
+ "results": {
+  "SELECT DISTINCT body (hash)": {
+   "text (pglz)": {
+    "ms_p50": 252.69073992967606,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   },
+   "text (lz4)": {
+    "ms_p50": 176.3420240022242,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   },
+   "tokens raw24": {
+    "ms_p50": 191.5156440809369,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   },
+   "tokens freq": {
+    "ms_p50": 164.81927409768105,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   }
+  },
+  "GROUP BY body (hash aggregate)": {
+   "text (pglz)": {
+    "ms_p50": 250.09690318256617,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   },
+   "text (lz4)": {
+    "ms_p50": 182.90168000385165,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   },
+   "tokens raw24": {
+    "ms_p50": 196.4129013940692,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   },
+   "tokens freq": {
+    "ms_p50": 167.13521303609014,
+    "result": 110044,
+    "plan_node": "HashAggregate"
+   }
+  },
+  "self join a.body = b.body (hash join)": {
+   "text (pglz)": {
+    "ms_p50": 601.8896591849625,
+    "result": 297207,
+    "plan_node": "Hash Join"
+   },
+   "text (lz4)": {
+    "ms_p50": 361.1178919672966,
+    "result": 297207,
+    "plan_node": "Hash Join"
+   },
+   "tokens raw24": {
+    "ms_p50": 369.2548889666796,
+    "result": 297207,
+    "plan_node": "Hash Join"
+   },
+   "tokens freq": {
+    "ms_p50": 292.35962592065334,
+    "result": 297207,
+    "plan_node": "Hash Join"
+   }
+  },
+  "WHERE body = <one value> (scan)": {
+   "text (pglz)": {
+    "ms_p50": 11.441361159086227,
+    "result": 1,
+    "plan_node": "Seq Scan"
+   },
+   "text (lz4)": {
+    "ms_p50": 10.912410914897919,
+    "result": 1,
+    "plan_node": "Seq Scan"
+   },
+   "tokens raw24": {
+    "ms_p50": 37.00358420610428,
+    "result": 1,
+    "plan_node": "Seq Scan"
+   },
+   "tokens freq": {
+    "ms_p50": 20.75702417641878,
+    "result": 1,
+    "plan_node": "Seq Scan"
+   }
+  },
+  "WHERE body LIKE '%python%' (scan)": {
+   "text (pglz)": {
+    "ms_p50": 263.2348770275712,
+    "result": 3660,
+    "plan_node": "Seq Scan"
+   },
+   "text (lz4)": {
+    "ms_p50": 193.42413125559688,
+    "result": 3660,
+    "plan_node": "Seq Scan"
+   },
+   "tokens raw24": {
+    "ms_p50": 543.6852723360062,
+    "result": 3660,
+    "plan_node": "Seq Scan"
+   },
+   "tokens freq": {
+    "ms_p50": 669.2375433631241,
+    "result": 3660,
+    "plan_node": "Seq Scan"
+   }
+  },
+  "sum(length(body as text)) (decode every row)": {
+   "text (pglz)": {
+    "ms_p50": 266.6935781016946,
+    "result": 81765157,
+    "plan_node": "Seq Scan"
+   },
+   "text (lz4)": {
+    "ms_p50": 196.57484581694007,
+    "result": 81765157,
+    "plan_node": "Seq Scan"
+   },
+   "tokens raw24": {
+    "ms_p50": 531.0762817971408,
+    "result": 81765157,
+    "plan_node": "Seq Scan"
+   },
+   "tokens freq": {
+    "ms_p50": 672.6940213702619,
+    "result": 81765157,
+    "plan_node": "Seq Scan"
+   }
+  },
+  "WHERE body::bytea = <one value> (scan, bytes only)": {
+   "tokens raw24": {
+    "ms_p50": 10.105201974511147,
+    "result": 1,
+    "plan_node": "Index Scan"
+   },
+   "tokens freq": {
+    "ms_p50": 8.365686051547527,
+    "result": 1,
+    "plan_node": "Index Scan"
+   }
+  },
+  "1008 lookups of body = <value> (hash index)": {
+   "text (pglz)": {
+    "ms_p50": 7.170704193413258,
+    "result": 3416,
+    "plan_node": "Index Scan",
+    "index_bytes": 4235264,
+    "index_build_s": 0.26022406993433833
+   },
+   "text (lz4)": {
+    "ms_p50": 5.075958091765642,
+    "result": 3416,
+    "plan_node": "Index Scan",
+    "index_bytes": 4235264,
+    "index_build_s": 0.19078006502240896
+   },
+   "tokens raw24": {
+    "ms_p50": 5.017183255404234,
+    "result": 3416,
+    "plan_node": "Index Scan",
+    "index_bytes": 4227072,
+    "index_build_s": 0.21236951602622867
+   },
+   "tokens freq": {
+    "ms_p50": 4.429241642355919,
+    "result": 3416,
+    "plan_node": "Index Scan",
+    "index_bytes": 4218880,
+    "index_build_s": 0.18822873616591096
+   }
+  }
+ },
+ "storage": {
+  "text (pglz)": {
+   "total_bytes": 88014848,
+   "heap_bytes": 69730304,
+   "toast_bytes": 15646720,
+   "index_bytes": 2588672,
+   "avg_value_bytes": 655.9180693306398,
+   "p50_value_bytes": 320.0
+  },
+  "text (lz4)": {
+   "total_bytes": 92692480,
+   "heap_bytes": 68681728,
+   "toast_bytes": 21372928,
+   "index_bytes": 2588672,
+   "avg_value_bytes": 690.0339948276312,
+   "p50_value_bytes": 320.0
+  },
+  "tokens raw24": {
+   "total_bytes": 79814656,
+   "heap_bytes": 50741248,
+   "toast_bytes": 26443776,
+   "index_bytes": 2588672,
+   "avg_value_bytes": 591.9043111780636,
+   "p50_value_bytes": 222.0
+  },
+  "tokens freq": {
+   "total_bytes": 45170688,
+   "heap_bytes": 37429248,
+   "toast_bytes": 5111808,
+   "index_bytes": 2588672,
+   "avg_value_bytes": 320.39808082479254,
+   "p50_value_bytes": 137.0
+  },
+  "utf8": {
+   "avg_value_bytes": 866.8580820438693,
+   "p50_value_bytes": 316.0,
+   "total_bytes": 99550849,
+   "tokens_total": 22356156
+  },
+  "freq_lz4_values": 50921
+ },
+ "rows": 114841,
+ "distinct": 110044
+}

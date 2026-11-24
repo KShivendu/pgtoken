@@ -1,0 +1,10 @@
+code: 20000 rows drawn from 396 pieces of 2048 tokens, 396 distinct
+  loaded text (pglz)   cd_text: total 68.5 MB (heap 9.3, TOAST 58.7, pkey 0.5), value avg 2932 B, p50 3165 B
+  loaded text (lz4)    cd_lz4: total 83.4 MB (heap 6.5, TOAST 76.4, pkey 0.5), value avg 3548 B, p50 3823 B
+  loaded tokens raw24  cd_raw: total 167.3 MB (heap 1.0, TOAST 165.7, pkey 0.5), value avg 6150 B, p50 6150 B
+  loaded tokens freq   cd_freq: total 50.9 MB (heap 11.5, TOAST 38.9, pkey 0.5), value avg 2239 B, p50 2374 B
+  freq values written as freq_lz4: 20000 of 20000 (100.0%)
+  example row 0: 2048 tokens, 7992 B UTF-8: "('http://%s/index.php' %\n                                       self.admin_interface_url)\n    page_n"
+  example row 10000: 2048 tokens, 6538 B UTF-8: 'RightField["BrokerID"] = "string"\n#用户代码\nCThostFtdcUserRightField["UserID"] = "string"\n#客户权限类型\nCThost'
+SELECT DISTINCT body (hash)              text (pglz)   729.8 ms | text (lz4)   357.0 ms | tokens raw24   322.1 ms | tokens freq   218.7 ms
+GROUP BY body (hash aggregate)           text (pglz)   734.2 ms | text (lz4)   360.0 ms | tokens raw24   328.0 ms | tokens freq   221.6 ms
