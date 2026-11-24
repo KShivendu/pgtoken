@@ -1,0 +1,17 @@
+wildchat: 114841 test messages (110044 distinct), 118636 train messages
+  loaded text (pglz)   wc_text: total 88.0 MB (heap 69.7, TOAST 15.6, pkey 2.6), value avg 656 B, p50 320 B
+  loaded text (lz4)    wc_lz4: total 92.7 MB (heap 68.7, TOAST 21.4, pkey 2.6), value avg 690 B, p50 320 B
+  loaded tokens raw24  wc_raw: total 79.8 MB (heap 50.7, TOAST 26.4, pkey 2.6), value avg 592 B, p50 222 B
+  loaded tokens freq   wc_freq: total 45.2 MB (heap 37.4, TOAST 5.1, pkey 2.6), value avg 320 B, p50 137 B
+  freq values written as freq_lz4: 50921 of 114841 (44.3%)
+  example row 0: 306 tokens, 1397 B UTF-8: 'Hey there! Are you familiar with reality shifting? So, I’m refining a foolproof method for reality s'
+  example row 57420: 8 tokens, 27 B UTF-8: '中国哪家眼科最厉害'
+SELECT DISTINCT body (hash)              text (pglz)   254.2 ms | text (lz4)   178.9 ms | tokens raw24   191.5 ms | tokens freq   158.3 ms
+GROUP BY body (hash aggregate)           text (pglz)   252.0 ms | text (lz4)   181.2 ms | tokens raw24   185.9 ms | tokens freq   159.8 ms
+self join a.body = b.body (hash join)    text (pglz)   594.8 ms | text (lz4)   357.6 ms | tokens raw24   363.3 ms | tokens freq   287.3 ms
+WHERE body = <one value> (scan)          text (pglz)    12.0 ms | text (lz4)    12.8 ms | tokens raw24    17.9 ms | tokens freq    23.1 ms
+WHERE body LIKE '%python%' (scan)             text (pglz)   262.6 ms | text (lz4)   193.2 ms | tokens raw24   525.4 ms | tokens freq   663.5 ms
+sum(length(body as text)) (decode every row)  text (pglz)   265.8 ms | text (lz4)   196.0 ms | tokens raw24   525.8 ms | tokens freq   673.2 ms
+WHERE body::bytea = <one value> (scan, bytes only) tokens raw24    11.7 ms | tokens freq    10.3 ms
+1008 lookups of body = <value> (hash index)   text (pglz)     7.5 ms (Index Scan, index 4.2 MB) | text (lz4)     5.3 ms (Index Scan, index 4.2 MB) | tokens raw24     4.9 ms (Index Scan, index 4.2 MB) | tokens freq     4.5 ms (Index Scan, index 4.2 MB)
+wrote paper/runs/20261125-extra-queries-012/wildchat.json
