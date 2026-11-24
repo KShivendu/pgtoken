@@ -73,8 +73,48 @@ def load_wildchat(path: str) -> tuple[list[str], list[str]]:
 
 
 def setup_wildchat(path: str, max_rows: int) -> dict:
+    enc = tiktoken.get_encoding("o200k_base")
+    train, test = load_wildchat(path)
+    test = test[:max_rows] if max_rows else test
+    print(f"wildchat: {len(test)} test messages ({len(set(test))} distinct), {len(train)} train messages", flush=True)
+    ids = [np.asarray(enc.encode(t, disallowed_special=()), dtype=np.uint32) for t in test]
+    return setup_values("pgtoken_eq_wc", "wc", ("eq_wc_raw", 102), ("eq_wc_freq", 103), test, ids,
+                        [enc.encode(t, disallowed_special=()) for t in train])
+
+
+def setup_code(piece: int, rows: int, seed: int) -> dict:
+    """codeparrot Python (token-storage code_test.npy, r50k ids) decoded to text and re-encoded as
+    o200k, cut into pieces of exactly `piece` tokens. Rows are drawn with replacement, so every
+    piece repeats a few times and the join and DISTINCT compare equal values, not just hash them.
+    The freq ranking is trained on code_train. Long code is where freq_lz4 is written, so this is
+    the case where equality and hashing must decompress first (Section 3.4 of the paper)."""
+    r50k, enc = tiktoken.get_encoding("r50k_base"), tiktoken.get_encoding("o200k_base")
+    stream = enc.encode_ordinary(r50k.decode(T.load_ids("code_test")[:3_000_000].tolist()))
+    pieces = []
+    for s in range(0, len(stream) - piece, piece):
+        p = stream[s:s + piece]
+        try:
+            txt = enc.decode_bytes(p).decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\x00" not in txt:
+            pieces.append((txt, np.asarray(p, dtype=np.uint32)))
+    pick = np.random.default_rng(seed).integers(0, len(pieces), rows)
+    print(f"code: {rows} rows drawn from {len(pieces)} pieces of {piece} tokens, "
+          f"{len(set(pick.tolist()))} distinct", flush=True)
+    tr = enc.encode_ordinary(r50k.decode(T.load_ids("code_train")[:4_000_000].tolist()))
+    return setup_values("pgtoken_eq_code", "cd", ("eq_cd_raw", 104), ("eq_cd_freq", 105),
+                        [pieces[i][0] for i in pick], [pieces[i][1] for i in pick],
+                        [tr[i:i + 4096] for i in range(0, len(tr), 4096)])
+
+
+def setup_values(db: str, prefix: str, raw_vocab: tuple, freq_vocab: tuple, test: list[str],
+                 ids: list[np.ndarray], train_ids: list[list[int]]) -> dict:
+    """Load the same values into four tables (text pglz, text lz4, tokens raw24, tokens freq) and
+    report what each stores. Both token vocabularies get o200k's id-to-bytes mapping, so
+    body::text works (for LIKE)."""
     global DB
-    DB = "pgtoken_eq_wc"
+    DB = db
     with C.connect() as admin:
         if not admin.execute("SELECT 1 FROM pg_database WHERE datname = %s", (DB,)).fetchone():
             admin.execute(f"CREATE DATABASE {DB}")
@@ -83,23 +123,20 @@ def setup_wildchat(path: str, max_rows: int) -> dict:
     enc = tiktoken.get_encoding("o200k_base")
     nv = enc.n_vocab
     raw = C.raw_codec_for(nv)
-    train, test = load_wildchat(path)
-    test = test[:max_rows] if max_rows else test
-    print(f"wildchat: {len(test)} test messages ({len(set(test))} distinct), {len(train)} train messages", flush=True)
-    for name, kind, vid in (("eq_wc_raw", "raw", 102), ("eq_wc_freq", "freq", 103)):
+    (raw_name, raw_id), (freq_name, freq_id) = raw_vocab, freq_vocab
+    for name, kind, vid in ((raw_name, "raw", raw_id), (freq_name, "freq", freq_id)):
         if not conn.execute("SELECT 1 FROM pgtoken.vocabulary WHERE name = %s", (name,)).fetchone():
             conn.execute("SELECT pgtoken.create_vocabulary(%s, %s, compression => %s, id => %s)", (name, nv, kind, vid))
-    if conn.execute("SELECT ranked FROM pgtoken.vocabulary_info('eq_wc_freq')").fetchone()[0] is None:
+    if conn.execute("SELECT ranked FROM pgtoken.vocabulary_info(%s)", (freq_name,)).fetchone()[0] is None:
         conn.execute("CREATE TEMP TABLE tr(ids int[])")
         with conn.cursor() as cur:
-            cur.executemany("INSERT INTO tr VALUES (%s)",
-                            [(enc.encode(t, disallowed_special=()),) for t in train])
-        conn.execute("SELECT pgtoken.train('eq_wc_freq', 'SELECT ids FROM tr')")
-    tbl = R.Table.from_bytes(C.ranking_bytes(conn, "eq_wc_freq"))
-    ids = [np.asarray(enc.encode(t, disallowed_special=()), dtype=np.uint32) for t in test]
-    tables = {"text (pglz)": ("wc_text", "text"), "text (lz4)": ("wc_lz4", "text COMPRESSION lz4"),
-              "tokens raw24": ("wc_raw", "pgtoken.eq_wc_raw"), "tokens freq": ("wc_freq", "pgtoken.eq_wc_freq")}
-    storage = {}
+            cur.executemany("INSERT INTO tr VALUES (%s)", [(x,) for x in train_ids])
+        conn.execute(f"SELECT pgtoken.train('{freq_name}', 'SELECT ids FROM tr')")
+    load_o200k_mapping(conn, enc, (raw_name, freq_name))
+    tbl = R.Table.from_bytes(C.ranking_bytes(conn, freq_name))
+    tables = {"text (pglz)": (f"{prefix}_text", "text"), "text (lz4)": (f"{prefix}_lz4", "text COMPRESSION lz4"),
+              "tokens raw24": (f"{prefix}_raw", f"pgtoken.{raw_name}"), "tokens freq": (f"{prefix}_freq", f"pgtoken.{freq_name}")}
+    storage, n_lz4 = {}, 0
     for label, (t, col) in tables.items():
         conn.execute(f"DROP TABLE IF EXISTS {t}")
         conn.execute(f"CREATE TABLE {t} (id int PRIMARY KEY, body {col})")
@@ -109,10 +146,11 @@ def setup_wildchat(path: str, max_rows: int) -> dict:
             for rid, (txt, x) in enumerate(zip(test, ids)):
                 if is_text:
                     v = txt
-                elif t == "wc_raw":
-                    v = R.encode(x, raw, 102)
+                elif t.endswith("_raw"):
+                    v = R.encode(x, raw, raw_id)
                 else:
-                    v = R.encode(x, "freq", 103, tbl)
+                    v = R.encode(x, "freq", freq_id, tbl)
+                    n_lz4 += v[0] == 0x14  # tag = (version 1 << 4) | codec 4 (freq_lz4)
                 cp.write_row((rid, v))
         conn.execute(f"VACUUM ANALYZE {t}")
         row = conn.execute(
@@ -125,13 +163,34 @@ def setup_wildchat(path: str, max_rows: int) -> dict:
                           "index_bytes": row[3], "avg_value_bytes": float(row[4]), "p50_value_bytes": float(row[5])}
         print(f"  loaded {label:<13} {t}: total {row[0] / 1e6:.1f} MB (heap {row[1] / 1e6:.1f}, TOAST "
               f"{row[2] / 1e6:.1f}, pkey {row[3] / 1e6:.1f}), value avg {row[4]:.0f} B, p50 {row[5]:.0f} B", flush=True)
+    print(f"  freq values written as freq_lz4: {n_lz4} of {len(test)} ({100 * n_lz4 / len(test):.1f}%)", flush=True)
     utf8 = [len(t.encode()) for t in test]
     storage["utf8"] = {"avg_value_bytes": float(np.mean(utf8)), "p50_value_bytes": float(np.median(utf8)),
                        "total_bytes": int(np.sum(utf8)), "tokens_total": int(sum(len(x) for x in ids))}
+    storage["freq_lz4_values"] = int(n_lz4)
     for k in (0, len(test) // 2):  # two concrete rows, as stored
         print(f"  example row {k}: {len(ids[k])} tokens, {utf8[k]} B UTF-8: {test[k][:100]!r}", flush=True)
     conn.close()
     return {"tables": tables, "storage": storage, "rows": len(test), "distinct": len(set(test))}
+
+
+def load_o200k_mapping(conn: psycopg.Connection, enc, vocabs: tuple[str, ...]) -> None:
+    """Give each vocabulary o200k's id-to-bytes table (write-once), so body::text decodes."""
+    todo = [v for v in vocabs
+            if conn.execute("SELECT mapped FROM pgtoken.vocabulary_info(%s)", (v,)).fetchone()[0] is None]
+    if not todo:
+        return
+    conn.execute("CREATE TEMP TABLE mp(id int, bytes bytea)")
+    with conn.cursor() as cur, cur.copy("COPY mp (id, bytes) FROM STDIN (FORMAT BINARY)") as cp:
+        cp.set_types(["int4", "bytea"])
+        for i in range(enc.n_vocab):
+            try:
+                cp.write_row((i, enc.decode_single_token_bytes(i)))
+            except KeyError:  # o200k has unassigned ids just below its special tokens
+                continue
+    for v in todo:
+        conn.execute(f"SELECT pgtoken.load_mapping('{v}', 'SELECT id, bytes FROM mp')")
+    conn.execute("DROP TABLE mp")
 
 
 def setup(rows: int, seed: int) -> None:
@@ -184,12 +243,91 @@ def setup(rows: int, seed: int) -> None:
     conn.close()
 
 
+def timed(conn: psycopg.Connection, q: str, reps: int) -> tuple[float, object, str]:
+    ts, out = [], None
+    for _ in range(reps):
+        a = time.perf_counter()
+        out = conn.execute(q).fetchone()[0]
+        ts.append((time.perf_counter() - a) * 1e3)
+    plan = " ".join(r[0] for r in conn.execute("EXPLAIN " + q).fetchall())
+    node = next((n for n in ("Index Scan", "Bitmap Heap Scan", "HashAggregate", "Hash Join", "Sort", "Seq Scan")
+                 if n in plan), "?")
+    return float(np.median(ts)), out, node
+
+
+def extra_queries(conn: psycopg.Connection, tables: dict, args, n_rows: int) -> dict:
+    """Operations that need characters, plus two lookups that explain the scan lookup's cost.
+
+    - LIKE and decode-to-text: a tokens column has no characters, so both run on body::text,
+      which decodes every row through the vocabulary's mapping.
+    - The same scan lookup on body::bytea (tokens only): byteaeq stops at a size mismatch, like
+      texteq, so the gap between it and `=` is what `=` spends on rows whose sizes differ.
+    - 1,000 lookups by content through a hash index on body, as a nested loop. Every arm returns
+      the same count."""
+    step = max(1, n_rows // 1000)
+    like = args.like.replace("'", "''")
+    # pgtoken ships no tokens -> bytea cast. A binary-coercible one is safe for this diagnostic:
+    # it relabels the stored bytes, and every vocabulary type is a domain over pgtoken.tokens.
+    conn.execute("DO $c$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_cast WHERE castsource = 'pgtoken.tokens'::regtype"
+                 " AND casttarget = 'bytea'::regtype) THEN CREATE CAST (pgtoken.tokens AS bytea) WITHOUT FUNCTION;"
+                 " END IF; END $c$")
+    qs = {
+        f"WHERE body LIKE '%{args.like}%' (scan)": lambda t, tok: (
+            f"SELECT count(*) FROM {t} WHERE {'body::text' if tok else 'body'} LIKE '%{like}%'"),
+        "sum(length(body as text)) (decode every row)": lambda t, tok: (
+            f"SELECT sum(length({'body::text' if tok else 'body'})) FROM {t}"),
+        "WHERE body::bytea = <one value> (scan, bytes only)": lambda t, tok: (
+            f"SELECT count(*) FROM {t} WHERE body::pgtoken.tokens::bytea"
+            f" = (SELECT body::pgtoken.tokens::bytea FROM {t} WHERE id = 7)"
+            if tok else None),
+    }
+    res = {}
+    conn.execute("SET enable_sort = off")
+    for qname, mk in qs.items():
+        res[qname], line = {}, []
+        for label, (t, col) in tables.items():
+            q = mk(t, not col.startswith("text"))
+            if q is None:
+                continue
+            ms, out, node = timed(conn, q, args.reps)
+            res[qname][label] = {"ms_p50": ms, "result": out, "plan_node": node}
+            line.append(f"{label} {ms:7.1f} ms")
+        outs = {v["result"] for v in res[qname].values()}
+        print(f"{qname:<45} " + " | ".join(line) + ("" if len(outs) == 1 else f"   RESULTS DIFFER {outs}"), flush=True)
+
+    qname = f"{len(range(0, n_rows, step))} lookups of body = <value> (hash index)"
+    res[qname], line = {}, []
+    for label, (t, _) in tables.items():
+        a = time.perf_counter()
+        conn.execute(f"CREATE INDEX IF NOT EXISTS {t}_body_hash ON {t} USING hash (body)")
+        build_s = time.perf_counter() - a
+        conn.execute(f"VACUUM ANALYZE {t}")
+        isz = conn.execute(f"SELECT pg_relation_size('{t}_body_hash')").fetchone()[0]
+        for k in ("hashjoin", "mergejoin", "seqscan", "material"):
+            conn.execute(f"SET enable_{k} = off")
+        q = (f"SELECT count(*) FROM generate_series(0, {n_rows - 1}, {step}) g JOIN {t} q ON q.id = g"
+             f" JOIN {t} x ON x.body = q.body")
+        ms, out, node = timed(conn, q, args.reps)
+        for k in ("hashjoin", "mergejoin", "seqscan", "material"):
+            conn.execute(f"RESET enable_{k}")
+        res[qname][label] = {"ms_p50": ms, "result": out, "plan_node": node,
+                             "index_bytes": isz, "index_build_s": build_s}
+        line.append(f"{label} {ms:7.1f} ms ({node}, index {isz / 1e6:.1f} MB)")
+    outs = {v["result"] for v in res[qname].values()}
+    print(f"{qname:<45} " + " | ".join(line) + ("" if len(outs) == 1 else f"   RESULTS DIFFER {outs}"), flush=True)
+    return res
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--rows", type=int, default=20000)
     ap.add_argument("--reps", type=int, default=7)
     ap.add_argument("--seed", type=int, default=11)
-    ap.add_argument("--source", choices=["prose", "wildchat"], default="prose")
+    ap.add_argument("--source", choices=["prose", "wildchat", "code"], default="prose")
+    ap.add_argument("--piece", type=int, default=2048, help="--source code: tokens per value")
+    ap.add_argument("--extra", action="store_true",
+                    help="also time LIKE, decode-to-text, a bytes-only scan and hash-index lookups")
+    ap.add_argument("--like", default="python", help="--extra: the LIKE '%%<this>%%' substring")
     ap.add_argument("--wildchat-cache", default="~/.cache/pgtoken/compress_length/wildchat_40000.json.gz")
     ap.add_argument("--max-rows", type=int, default=0)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "equality_results.json"))
@@ -197,6 +335,9 @@ def main() -> int:
     tables, extra = TABLES, {}
     if args.source == "wildchat":
         extra = setup_wildchat(args.wildchat_cache, args.max_rows)
+        tables = extra.pop("tables")
+    elif args.source == "code":
+        extra = setup_code(args.piece, args.rows, args.seed)
         tables = extra.pop("tables")
     else:
         setup(args.rows, args.seed)
@@ -225,6 +366,9 @@ def main() -> int:
             line.append(f"{label} {np.median(ts):7.1f} ms")
         results = {v["result"] for v in res[qname].values()}
         print(f"{qname:<40} " + " | ".join(line) + ("" if len(results) == 1 else f"   RESULTS DIFFER {results}"), flush=True)
+
+    if args.extra:
+        res.update(extra_queries(conn, tables, args, extra["rows"]))
 
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"config": vars(args), "results": res, **extra}, f, indent=1)
